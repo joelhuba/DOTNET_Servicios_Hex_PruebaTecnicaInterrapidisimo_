@@ -1,0 +1,15 @@
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+TestResults/
+*.trx
+*.log
+.env.*
+appsettings.Local.json
+*.mdf
+*.ldf
+*.bak
+**/artifacts/
+__pycache__/

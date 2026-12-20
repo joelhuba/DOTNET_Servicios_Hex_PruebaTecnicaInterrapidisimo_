@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logistica-config
+  labels:
+    app: logistica-api
+data:
+  ASPNETCORE_HTTP_PORTS: "8080"
+  ASPNETCORE_ENVIRONMENT: Production
+  HttpsEnBalanceador: "true"
+  Jwt__Emisor: PruebaTecnica.Api
+  Jwt__Audiencia: PruebaTecnica.Web
+  Jwt__Minutos: "30"
+  Cors__Origenes__0: "${ORIGEN_CORS}"
+  Telemetria__Activa: "${TELEMETRIA_ACTIVA}"
+  Telemetria__NombreServicio: logistica-api
+  Telemetria__EndpointLogs: "${OTEL_EXPORTER_OTLP_ENDPOINT_LOGS}"
+  Telemetria__EndpointTrazas: "${OTEL_EXPORTER_OTLP_ENDPOINT_TRACES}"
+  Telemetria__Esquema: Bearer

@@ -1,0 +1,93 @@
+@api = http://localhost:5184/api/v1
+
+### 1. Sesión de desarrollo
+# @name login
+POST {{api}}/autenticacion/login
+Content-Type: application/json
+
+{
+  "usuario": "operador",
+  "contrasena": "{{$dotenv DatosIniciales__Contrasena}}"
+}
+
+### 2. Capitales
+GET {{api}}/ciudades
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+
+### 3. Tarifas actuales
+GET {{api}}/parametros
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+
+### 4. Cotización de 4 kg sin guardar una venta
+# @name cotizacion
+POST {{api}}/envios/cotizar
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+Content-Type: application/json
+
+{
+  "largo": 0.4,
+  "ancho": 0.3,
+  "alto": 0.2,
+  "peso": 4,
+  "valorDeclarado": 80000
+}
+
+### 5. Confirmar una venta real en la base local con la última cotización
+# @name venta
+POST {{api}}/envios
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+Content-Type: application/json
+
+{
+  "remitente": {
+    "tipoDocumento": "CC",
+    "numeroDocumento": "12345678",
+    "primerNombre": "María",
+    "primerApellido": "Muñoz",
+    "idCiudad": 11001,
+    "direccion": "Calle 24 # 5-68",
+    "telefono": "3112345678"
+  },
+  "destinatario": {
+    "tipoDocumento": "Pasaporte",
+    "numeroDocumento": "AB123",
+    "primerNombre": "Juan",
+    "primerApellido": "Pérez",
+    "idCiudad": 5001,
+    "direccion": "Carrera 48 # 21-10",
+    "telefono": "3001234567"
+  },
+  "paquete": {
+    "largo": 0.4,
+    "ancho": 0.3,
+    "alto": 0.2,
+    "peso": 4,
+    "valorDeclarado": 80000
+  },
+  "totalEsperado": {{cotizacion.response.body.$.resultado.total}}
+}
+
+### 6. Guía registrada
+GET {{api}}/envios/{{venta.response.body.$.resultado.numeroRemesa}}/guia
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+
+### 7. Factura del remitente
+GET {{api}}/envios/{{venta.response.body.$.resultado.numeroRemesa}}/factura
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+
+### 8. Reporte de ventas
+GET {{api}}/reportes/ventas
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+
+### 9. Debe rechazar el exceso de volumen con 422
+POST {{api}}/envios/cotizar
+Authorization: Bearer {{login.response.body.$.resultado.token}}
+Content-Type: application/json
+
+{
+  "largo": 1.5,
+  "ancho": 1,
+  "alto": 0.9,
+  "peso": 4,
+  "valorDeclarado": 80000
+}

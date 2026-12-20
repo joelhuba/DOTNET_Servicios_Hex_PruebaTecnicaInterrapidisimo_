@@ -1,0 +1,143 @@
+# Se inicia desde «Ejecutar pipeline». No conectar políticas de validación automáticas a este YAML.
+trigger: none
+pr: none
+
+parameters:
+  - name: desplegar
+    displayName: Publicar en ECR y desplegar en EKS después de las pruebas
+    type: boolean
+    default: true
+  - name: poolDespliegue
+    displayName: Pool Linux con acceso al clúster EKS
+    type: string
+    default: ubuntu-latest
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Validar
+    displayName: Compilar y probar
+    condition: eq(variables['Build.Reason'], 'Manual')
+    jobs:
+      - job: Pruebas
+        variables:
+          # Porcentaje mínimo de líneas cubiertas. Por debajo, la etapa falla y no se despliega.
+          coberturaMinima: 90
+        steps:
+          - task: UseDotNet@2
+            inputs:
+              packageType: sdk
+              version: 10.0.x
+          - bash: |
+              set -euo pipefail
+              dotnet restore PruebaTecnica.sln
+              dotnet build PruebaTecnica.sln --configuration Release --no-restore
+              # La instancia de MySQL y las pruebas comparten una contraseña de un solo uso.
+              MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+              export MYSQL_ROOT_PASSWORD
+              docker compose up -d --wait mysql
+              dotnet test PruebaTecnica.sln --configuration Release --no-build --logger trx --results-directory TestResults \
+                -p:CollectCoverage=true -p:CoverletOutputFormat=cobertura \
+                -p:CoverletOutput="$(Build.SourcesDirectory)/TestResults/" -p:ExcludeByFile="**/Migraciones/*.cs" \
+                -p:Threshold=$(coberturaMinima) -p:ThresholdType=line -p:ThresholdStat=total
+            displayName: Compilar, probar y exigir la cobertura mínima
+          - task: PublishTestResults@2
+            condition: succeededOrFailed()
+            inputs:
+              testResultsFormat: VSTest
+              testResultsFiles: 'TestResults/*.trx'
+              failTaskOnMissingResultsFile: true
+              failTaskOnFailedTests: true
+          - task: PublishCodeCoverageResults@2
+            displayName: Publicar la cobertura
+            condition: succeededOrFailed()
+            inputs:
+              summaryFileLocation: TestResults/coverage.cobertura.xml
+
+  - ${{ if eq(parameters.desplegar, true) }}:
+    - stage: Desplegar
+      displayName: Publicar y desplegar logística
+      dependsOn: Validar
+      condition: and(succeeded(), eq(variables['Build.Reason'], 'Manual'))
+      variables:
+        - group: aws-eks-prueba-tecnica
+      jobs:
+        - job: Publicar
+          pool:
+            ${{ if eq(parameters.poolDespliegue, 'ubuntu-latest') }}:
+              vmImage: ubuntu-latest
+            ${{ else }}:
+              name: ${{ parameters.poolDespliegue }}
+          steps:
+            - script: docker build --file PruebaTecnica.Api/Dockerfile --tag "logistica:$(Build.BuildId)" .
+              displayName: Construir la imagen de la API
+            - task: AWSShellScript@1
+              displayName: Publicar en ECR y desplegar en EKS
+              inputs:
+                awsCredentials: aws-logistica
+                regionName: $(AWS_REGION)
+                scriptType: inline
+                disableAutoCwd: true
+                workingDirectory: $(Build.SourcesDirectory)/PruebaTecnica.Api/ConfigDevOps
+                inlineScript: |
+                  set -euo pipefail
+                  export KUBECONFIG="$AGENT_TEMPDIRECTORY/kubeconfig"
+
+                  # Azure deja el texto $(NOMBRE) cuando una variable no existe en el grupo.
+                  obligatorias="EKS_CLUSTER K8S_NAMESPACE IMAGE_REPOSITORY ORIGEN_CORS
+                    CONEXION_LOGISTICA CONTRASENA_INICIAL JWT_CLAVE_SECRETA TELEMETRIA_ACTIVA"
+                  if [[ "$TELEMETRIA_ACTIVA" == "true" ]]; then
+                    obligatorias+=" OTEL_EXPORTER_OTLP_ENDPOINT_LOGS OTEL_EXPORTER_OTLP_ENDPOINT_TRACES DYNATRACE_TOKEN"
+                  else
+                    export OTEL_EXPORTER_OTLP_ENDPOINT_LOGS="" OTEL_EXPORTER_OTLP_ENDPOINT_TRACES="" DYNATRACE_TOKEN=""
+                  fi
+                  for nombre in $obligatorias; do
+                    if [[ -z "${!nombre}" || "${!nombre}" == '$('* ]]; then
+                      echo "Falta configurar $nombre en el grupo de variables." >&2
+                      exit 1
+                    fi
+                  done
+
+                  # Publicar la imagen
+                  cuenta=$(aws sts get-caller-identity --query Account --output text)
+                  registro="$cuenta.dkr.ecr.$AWS_REGION.amazonaws.com"
+                  export IMAGEN="$registro/$IMAGE_REPOSITORY:$BUILD_BUILDID"
+                  aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registro"
+                  docker tag "logistica:$BUILD_BUILDID" "$IMAGEN"
+                  docker push "$IMAGEN"
+                  docker logout "$registro"
+
+                  # Aplicar los manifiestos
+                  aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION"
+                  kubectl config set-context --current --namespace "$K8S_NAMESPACE"
+                  # Admite los dos formatos anteriores del secreto de RDS durante la transición.
+                  conexion="${CONEXION_LOGISTICA%;}"
+                  conexion="${conexion%;SslCa=/app/certificados/global-bundle.pem}"
+                  conexion="${conexion/%;SslMode=VerifyFull/;SslMode=Required}"
+                  kubectl create secret generic logistica-secret \
+                    --from-literal=ConnectionStrings__Logistica="$conexion" \
+                    --from-literal=DatosIniciales__Contrasena="$CONTRASENA_INICIAL" \
+                    --from-literal=Jwt__Clave="$JWT_CLAVE_SECRETA" \
+                    --from-literal=Telemetria__Token="$DYNATRACE_TOKEN" \
+                    --dry-run=client --output yaml | kubectl apply -f -
+                  for archivo in configmap deployment service ingress_eks_private; do
+                    envsubst < "$archivo.yml" | kubectl apply -f -
+                  done
+
+                  # Esperar a que la nueva versión esté disponible
+                  kubectl rollout status deployment/logistica-api --timeout=5m
+                  kubectl get service,ingress,hpa -l app=logistica-api
+              env:
+                AWS_REGION: $(AWS_REGION)
+                EKS_CLUSTER: $(EKS_CLUSTER)
+                K8S_NAMESPACE: $(K8S_NAMESPACE)
+                IMAGE_REPOSITORY: $(IMAGE_REPOSITORY)
+                ORIGEN_CORS: $(ORIGEN_CORS)
+                CONEXION_LOGISTICA: $(CONEXION_LOGISTICA)
+                CONTRASENA_INICIAL: $(CONTRASENA_INICIAL)
+                JWT_CLAVE_SECRETA: $(JWT_CLAVE_SECRETA)
+                TELEMETRIA_ACTIVA: $(TELEMETRIA_ACTIVA)
+                OTEL_EXPORTER_OTLP_ENDPOINT_LOGS: $(OTEL_EXPORTER_OTLP_ENDPOINT_LOGS)
+                OTEL_EXPORTER_OTLP_ENDPOINT_TRACES: $(OTEL_EXPORTER_OTLP_ENDPOINT_TRACES)
+                DYNATRACE_TOKEN: $(DYNATRACE_TOKEN)

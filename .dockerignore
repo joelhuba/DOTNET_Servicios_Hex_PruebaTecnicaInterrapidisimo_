@@ -1,0 +1,15 @@
+**/bin
+**/obj
+**/artifacts
+compose.yaml
+**/TestResults
+**/.env*
+**/ConfigDevOps
+azure-pipelines.yml
+docs
+**/appsettings.Development.json
+**/appsettings.Local.json
+**/*.http
+**/*.Test
+.git
+.vs
