@@ -6,14 +6,30 @@ Servicio de admisión, liquidación, facturación y consulta de envíos en .NET 
 
 Por seguridad, el archivo [PruebaTecnica.Api/.env](PruebaTecnica.Api/.env) se publica en GitHub sin las credenciales de MySQL, la contraseña inicial del operador, la clave de firma JWT ni el token de Dynatrace.
 
-Para probar la API en su equipo, complete la conexión a MySQL y defina una contraseña para el usuario `operador`. Puede dejar la telemetría desactivada.
+### Credenciales de prueba local
+
+Para evaluar la aplicación con una base nueva, complete `User ID` y `Password` en `ConnectionStrings__Logistica` con sus credenciales de MySQL. Antes de iniciar la API por primera vez, complete también esta línea en `PruebaTecnica.Api/.env`.
+
+```dotenv
+DatosIniciales__Contrasena=DemoInter_2026!
+```
+
+Al arrancar, la API crea el usuario y guarda el hash de su contraseña. Use las mismas credenciales en Swagger y en [el frontend de Angular](https://github.com/joelhuba/Angular_PruebaTecnica_Interrapidisimo#ejecución-local).
+
+| Usuario | Contraseña de prueba |
+| --- | --- |
+| `operador` | `DemoInter_2026!` |
+
+Esta contraseña pública es exclusiva de la prueba local. Si `operador` ya existe, use su contraseña actual. La carga inicial conserva las cuentas existentes aunque cambie el valor de `DatosIniciales__Contrasena`.
+
+### Variables de configuración
 
 | Variable en `.env` | Qué debe configurar |
 | --- | --- |
 | `ConnectionStrings__Logistica` | Complete `User ID` y `Password` con las credenciales de su servidor MySQL. Ajuste `Server` y `Port` si corresponde. |
-| `DatosIniciales__Contrasena` | Elija una contraseña propia para iniciar sesión en la API como `operador`. Use una distinta de la de MySQL. La API solo la utiliza al crear el usuario. Cambiarla después no actualiza una cuenta existente. |
+| `DatosIniciales__Contrasena` | Contraseña inicial del usuario de la aplicación. Para la evaluación local use las [credenciales de prueba](#credenciales-de-prueba-local). |
 | `Jwt__Clave` | Puede dejarla vacía en `Development`. La API genera una clave temporal y los tokens dejan de ser válidos al reiniciar. En producción, configure una clave aleatoria de al menos 32 bytes. |
-| `Telemetria__Token` | Solo se requiere si activa [la exportación a Dynatrace](#variables-locales-y-telemetría). Introduzca únicamente el token, sin el prefijo `Bearer`. |
+| `Telemetria__Token` | Puede dejarlo vacío con `Telemetria__Activa=false`. Si activa [la exportación a Dynatrace](#variables-locales-y-telemetría), introduzca únicamente el token, sin el prefijo `Bearer`. |
 
 > [!IMPORTANT]
 > Git lleva el control de cambios de `.env`. Si va a contribuir al repositorio, defina los valores privados como variables de entorno del proceso con los mismos nombres. Tienen prioridad sobre el archivo. Antes de hacer un commit, compruebe que no incluya credenciales.
@@ -43,7 +59,7 @@ El perfil local inicia la aplicación en `Development`. La API utiliza el provee
 
 ### Primera venta en Swagger
 
-1. Abra [Swagger](http://localhost:5184/swagger/index.html) y ejecute `POST /api/v1/autenticacion/login`. Escriba `operador` en `usuario` y reemplace el texto de ejemplo de `contrasena` por la contraseña que definió al crear el operador.
+1. Abra [Swagger](http://localhost:5184/swagger/index.html) y ejecute `POST /api/v1/autenticacion/login` con las [credenciales de prueba](#credenciales-de-prueba-local) o la contraseña actual de `operador` si ya existía.
 2. Copie el valor de `resultado.token` en **Authorize** sin el prefijo Bearer. La sesión dura 30 minutos por defecto.
 3. Ejecute `POST /api/v1/envios/cotizar` con el ejemplo. El importe en `resultado.total` es **$54.085,50 COP** con las tarifas iniciales. Cotizar no consume remesas.
 4. Ejecute `POST /api/v1/envios` con el total cotizado en `totalEsperado`. La API responde con HTTP 201 y devuelve la guía en `resultado.numeroRemesa`. La primera venta de una base nueva recibe el número **1000001**.
